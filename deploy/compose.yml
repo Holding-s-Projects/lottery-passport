@@ -13,13 +13,16 @@
 #   .env      settings + secrets (mode 600), from deploy/env/<environment>.env.example
 #   repo/     this repository, checked out at the deployed commit by deploy.sh
 #   state/    deployed image digests, lock, deploy log
-#   site/     per-server nginx includes: admin_allow.conf, lounge_ips.conf
+#   site/     per-server nginx includes: admin_allow.conf, lounge_ips.conf (staging / legacy-nginx)
 #   web/      frontend releases; web/current -> releases/<id> (relative symlink)
 #   var/      code exports (mode 700), mounted only when generating codes
-#   tls/      production only: fullchain.pem, privkey.pem
+#   tls/      production legacy-nginx only: fullchain.pem, privkey.pem
 #
-# Only nginx publishes a port. The API is reachable only inside the Compose
-# network, which is why it may trust the X-Forwarded-For header nginx sets.
+# On staging, only nginx publishes a port. On production, compose.production.yml
+# retires nginx behind `--profile legacy-nginx` and attaches api to the external
+# `edge` network (`EDGE_NETWORK=edge`, alias `lp-production-api`) for host
+# edge-caddy. The API is never published directly, which is why it may trust
+# the X-Forwarded-For header the edge proxy sets.
 
 x-logging: &logging
   driver: json-file
@@ -35,8 +38,10 @@ services:
     command: ["nginx", "-g", "daemon off;", "-c", "/etc/nginx/lp/nginx-${ENVIRONMENT:?}.conf"]
     ports:
       # staging: 0.0.0.0:8098 (ArvanCloud reaches it; firewalled to Arvan ranges)
-      # production: 0.0.0.0:80 (443 is added by compose.production.yml)
-      - "${HTTP_PUBLISH:?set HTTP_PUBLISH in .env}:80"
+      # production: nginx is retired behind `--profile legacy-nginx` (edge-caddy
+      # owns :80/:443); loopback default keeps Compose interpolation valid when
+      # HTTP_PUBLISH is unset in production .env.
+      - "${HTTP_PUBLISH:-127.0.0.1:18098}:80"
     volumes:
       # Directories, never single files: a file bind mount pins the old inode,
       # so a config changed by `git checkout` would go unnoticed.

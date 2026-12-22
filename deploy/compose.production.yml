@@ -1,9 +1,30 @@
 # Production additions to compose.yml (compose.sh adds this file when
-# ENVIRONMENT=production): TLS on 443 at the origin, so the ArvanCloud ->
-# server hop is encrypted (OTP codes and session cookies cross it).
+# ENVIRONMENT=production):
+# - Ingress is handled by the shared host edge-caddy container over the external
+#   Docker network (${EDGE_NETWORK:-edge}), reaching the API as
+#   `lp-production-api:8000`.
+# - The bundled nginx service is retired behind the `legacy-nginx` profile so
+#   normal `compose.sh up --detach` starts only `postgres` and `api` and never
+#   collides with edge-caddy on :80/:443. For emergency fallback (only with
+#   edge-caddy stopped and HTTP_PUBLISH / HTTPS_PUBLISH set), run:
+#   `compose.sh --profile legacy-nginx up --detach nginx`.
 services:
+  api:
+    networks:
+      default: {}
+      edge:
+        aliases:
+          - lp-production-api
+
   nginx:
+    profiles:
+      - legacy-nginx
     ports:
       - "${HTTPS_PUBLISH:-0.0.0.0:443}:443"
     volumes:
       - ${LP_BASE:?}/tls:/etc/nginx/tls:ro
+
+networks:
+  edge:
+    external: true
+    name: "${EDGE_NETWORK:-edge}"

@@ -139,7 +139,15 @@ unreachable, configure the domestic NTP servers your provider documents.
 
 ## nginx
 
-One configuration for both environments, so staging rehearses production:
+On **production** (`torshx`), ingress is handled by the shared host `edge-caddy` container
+over the external Docker network (`EDGE_NETWORK=edge`, reaching the API as
+`lp-production-api:8000` and serving `<base>/web/current` directly). `deploy/compose.production.yml`
+retires the bundled `nginx` service under `profiles: ["legacy-nginx"]` so normal deploys never
+start it or collide with `edge-caddy` on `:80/:443`. If an emergency fallback is ever needed
+(with `edge-caddy` stopped), run `compose.sh --profile legacy-nginx up -d nginx`.
+
+On **staging** (and in the retired `legacy-nginx` fallback), one configuration covers both
+environments:
 [`deploy/nginx/`](../deploy/nginx/) has `http.conf` (shared), `snippets/app.conf` (every
 location), and a small top-level file per environment (`nginx-staging.conf`: plain HTTP behind
 Arvan, API docs on; `nginx-production.conf`: TLS, docs 404, unknown hosts dropped).
@@ -205,7 +213,8 @@ git tag v2026.10.20-1 <commit> && git push origin v2026.10.20-1
 
 On the server, [`deploy.sh`](../deploy/deploy.sh) (run by `lp-deploy.timer`) pulls the image,
 checks out its commit for the `deploy/` files, runs `alembic upgrade head` with the new image
-while the old one still serves, switches the API, reloads nginx after `nginx -t`, and waits for
+while the old one still serves, switches the API, reloads nginx after `nginx -t` when an LP
+nginx container is running (skipped in production's `edge-caddy` setup), and waits for
 `/ready`. If `/ready` does not answer within 90 seconds it switches back to the previous image
 and remembers the bad one, so it is not retried every minute.
 
@@ -263,8 +272,10 @@ sudo env LP_BASE=/opt/lottery-passport deploy/publish_web.sh frontend-normal.zip
 
 The script refuses a non-`api` build or an existing release id, copies only `index.html` and
 `assets/` (never `metadata.json` or the artifact's tooling files), makes them world-readable
-(nginx runs as uid 101), switches `current` atomically and reloads nginx. A reload is not
-strictly needed: Compose mounts the parent directory `<base>/web`, so nginx resolves
+(nginx runs as uid 101; `edge-caddy` also reads `<base>/web`), switches `current` atomically,
+and reloads nginx only if an LP nginx container is running (on production behind `edge-caddy`,
+it skips the reload cleanly and exits 0). A reload is not
+strictly needed: the edge proxy mounts the parent directory `<base>/web`, so it resolves
 `current` on every request. Check afterwards: `index.html` sha256 equals the artifact's, an
 unknown `/assets/x.js` answers 404 (not HTML), `/scan` answers the app, `/health` is the API.
 Releases in use (checked 25 Oct): production `5d4bd5c-20261025` (Arman's PR #25, tested

@@ -10,10 +10,11 @@
 #
 # Steps: pull, check out the image's own commit (for deploy/ files), start
 # PostgreSQL, run migrations with the NEW image while the old API keeps
-# serving, switch the API, reload nginx, wait for /ready. If that fails,
-# switch back to the previous image automatically and remember the bad digest
-# so the timer does not retry it every minute. Rolling back code is safe
-# because campaign migrations are additive (expand, migrate, contract).
+# serving, switch the API, reload nginx (when running; production uses external
+# edge-caddy), wait for /ready. If that fails, switch back to the previous image
+# automatically and remember the bad digest so the timer does not retry it every
+# minute. Rolling back code is safe because campaign migrations are additive
+# (expand, migrate, contract).
 set -euo pipefail
 
 main() {
@@ -111,13 +112,22 @@ release() {
     "$compose" up --detach --wait --quiet-pull postgres || return 1
     "$compose" run --rm --no-deps api alembic upgrade head || return 1
     "$compose" up --detach --quiet-pull --remove-orphans || return 1
-    # The nginx config may have changed with the checkout. An invalid one is
-    # never loaded (nginx -t first); the running config stays.
-    if ! "$compose" exec -T nginx nginx -t -q -c "$conf"; then
-        log "nginx config of $commit is invalid"
-        return 1
+    # Production runs behind external edge-caddy (nginx is retired behind the
+    # legacy-nginx profile). Only validate/reload nginx when its container is
+    # actually running (staging, or production `--profile legacy-nginx` fallback).
+    local nginx_cid
+    nginx_cid="$("$compose" --profile legacy-nginx ps --status running -q nginx 2>/dev/null || true)"
+    if [[ -n "$nginx_cid" ]]; then
+        # The nginx config may have changed with the checkout. An invalid one is
+        # never loaded (nginx -t first); the running config stays.
+        if ! "$compose" --profile legacy-nginx exec -T nginx nginx -t -q -c "$conf"; then
+            log "nginx config of $commit is invalid"
+            return 1
+        fi
+        "$compose" --profile legacy-nginx exec -T nginx nginx -s reload -c "$conf" || return 1
+    else
+        log "no lp nginx container running (edge-caddy handles ingress); skipping nginx -t/reload"
     fi
-    "$compose" exec -T nginx nginx -s reload -c "$conf" || return 1
     for _ in $(seq 1 45); do
         if "$compose" exec -T api python -c \
             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)" \

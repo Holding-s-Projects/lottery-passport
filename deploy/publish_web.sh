@@ -44,8 +44,9 @@ mkdir -p "$release_dir"
 cp "$work_dir/index.html" "$release_dir/"
 cp -r "$work_dir/assets" "$release_dir/assets"
 
-# nginx in the compose stack runs as uid 101; the release dir and everything
-# under it must be world-readable (deploy/nginx's own pitfall note).
+# nginx (staging / legacy-nginx, uid 101) and host edge-caddy (production)
+# read the bind-mounted web tree; the release dir and everything under it
+# must be world-readable (deploy/nginx's own pitfall note).
 find "$release_dir" -type d -exec chmod 755 {} +
 find "$release_dir" -type f -exec chmod 644 {} +
 
@@ -59,8 +60,13 @@ echo "publish_web.sh: web/current -> releases/$release_id" >&2
 if command -v docker >/dev/null 2>&1; then
     environment="$(sed -n 's/^ENVIRONMENT=//p' "$base/.env" 2>/dev/null | tail -n 1)"
     if [[ -n "$environment" ]]; then
-        "$base/repo/deploy/compose.sh" exec -T nginx nginx -s reload \
-            && echo "publish_web.sh: nginx reloaded" >&2 \
-            || echo "publish_web.sh: nginx reload failed (new release still live via try_files)" >&2
+        nginx_cid="$("$base/repo/deploy/compose.sh" --profile legacy-nginx ps --status running -q nginx 2>/dev/null || true)"
+        if [[ -n "$nginx_cid" ]]; then
+            "$base/repo/deploy/compose.sh" --profile legacy-nginx exec -T nginx nginx -s reload \
+                && echo "publish_web.sh: nginx reloaded" >&2 \
+                || echo "publish_web.sh: nginx reload failed (new release still live via try_files)" >&2
+        else
+            echo "publish_web.sh: no lp nginx container running (edge-caddy serves web/current directly)" >&2
+        fi
     fi
 fi
