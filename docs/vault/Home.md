@@ -4,6 +4,8 @@ type: moc
 
 # Lottery Passport — Project Vault
 
+> **Production topology (updated 2026-12-24):** Production (`play.torshx.com` + `torshx.com` `302` QR split) runs on **`torshx:/opt/lottery-passport`** (`lp-production-api-1` + `lp-production-postgres-1`, **0 nginx containers** — `lp-production-nginx-1` permanently deleted on `b30de18`) behind the shared **`torshx:/opt/edge` (`edge-caddy` + `caddy-ratelimit`)** gateway with auto-renewing Let's Encrypt ECDSA certs. On `atpg`, retired `lp-staging` (`staging.torshx.com`) and `LP-ORIGIN` were permanently deleted on `2026-12-24` (archived in encrypted `restic` `5c02db1a`). Off-host daily backups run via `db_backup_codes` (`torshx-backup.timer` `12:20` → `/mnt/backup/db/torshx/` + `restic-atpg`).
+
 Backend-only brand-awareness gamification platform (FastAPI, hexagonal
 architecture, async SQLAlchemy, Alembic, uv, Python 3.13+), built for an
 FMCG company's drink-lottery campaign at gaming lounges.
